@@ -40,6 +40,31 @@
     <style>
         :root { --base-font-size: 18px; }
         
+        @media print {
+            @page { margin: 16mm 14mm; }
+            body * { visibility: hidden !important; }
+            #content-wrapper, #content-wrapper * { visibility: visible !important; }
+            #content-wrapper {
+                position: absolute !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: 100% !important;
+                max-width: none !important;
+                color: #111 !important;
+                background: #fff !important;
+            }
+            #content-wrapper img, #content-wrapper picture, #content-wrapper svg, #content-wrapper canvas {
+                break-inside: avoid;
+                max-width: 100% !important;
+                height: auto !important;
+            }
+            #content-wrapper figure, #content-wrapper h1, #content-wrapper h2, #content-wrapper h3,
+            #content-wrapper h4, #content-wrapper h5, #content-wrapper h6, #content-wrapper img {
+                break-inside: avoid;
+            }
+            #content-wrapper a { color: #111 !important; text-decoration: none !important; }
+        }
+
         .markdown-body { 
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; 
             line-height: 1.8; color: #333; 
@@ -657,6 +682,10 @@
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                         <span>儲存檔案</span>
                     </button>
+                    <button id="pdfBtn" onclick="savePDF()" data-title="儲存 PDF" data-intro="將文章開啟列印版面，可選擇儲存為 PDF，方便在 WhatsApp 分享並保留圖片。" class="w-full sm:w-auto bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold px-5 py-3 rounded-xl border border-rose-300 transition-colors flex items-center justify-center gap-2 shadow-sm">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 9V4h12v5M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-12 0v2h12v-2M6 14h12" /></svg>
+                        <span>儲存 PDF</span>
+                    </button>
                     <button id="shareBtn" onclick="shareArticle()" data-title="分享檔案" data-intro="將整理後的檔案分享至 WhatsApp 或其他支援分享的應用程式。" class="w-full sm:w-auto bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold px-5 py-3 rounded-xl border border-sky-300 transition-colors flex items-center justify-center gap-2 shadow-sm">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342A3 3 0 106.316 10.658m2.368 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684zm0-12.632a3 3 0 105.368-2.684 3 3 0 00-5.368 2.684z" /></svg>
                         <span>分享</span>
@@ -1258,7 +1287,8 @@
             { key: 'reader-toggle', selector: '.fab-toggle', title: '閱讀設定', copy: '右下角按鈕可開啟朗讀、字體大小、語速及閱讀底色設定。', prefer: 'left' },
             { key: 'reader-control', selector: '#clickModeBtn', title: '朗讀設定', copy: '開啟點擊朗讀後，再選擇聲音及合適的朗讀速度。', prefer: 'left' },
             { key: 'finish', selector: '#finishToolsToggle', title: '完成文章', copy: '完成整理後，從這裡開啟追加圖片、儲存及分享工具。', prefer: 'bottom' },
-            { key: 'download', selector: '#downloadBtn', title: '儲存檔案', copy: '將文章儲存為獨立 HTML，方便收藏或離線閱讀。', prefer: 'top' }
+            { key: 'download', selector: '#downloadBtn', title: '儲存檔案', copy: '將文章儲存為獨立 HTML，方便收藏或離線閱讀。', prefer: 'top' },
+            { key: 'pdf', selector: '#pdfBtn', title: '儲存 PDF', copy: '將文章列印或儲存為 PDF，方便分享並保留圖片。', prefer: 'top' }
         ];
 
         function captureTutorialUiState() {
@@ -5664,6 +5694,23 @@
 </html>`;
 
             return downloadContent;
+        }
+
+        function savePDF() {
+            if (!contentArea || !contentArea.innerHTML.trim()) {
+                showShareToast('冇內容可以儲存，請先抽取文章。', true);
+                return;
+            }
+            const previousTitle = document.title;
+            document.title = exportFileName().replace(/\.html$/i, '') || '純淨文章';
+            const restoreTitle = () => {
+                document.title = previousTitle;
+                window.removeEventListener('afterprint', restoreTitle);
+            };
+            window.addEventListener('afterprint', restoreTitle);
+            window.print();
+            // 某些手機瀏覽器不會觸發 afterprint；不影響已開啟的列印畫面。
+            setTimeout(restoreTitle, 60000);
         }
 
         function exportFileName() {
