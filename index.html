@@ -5798,7 +5798,19 @@
          */
         async function shareArticle() {
             const btn = document.getElementById('shareBtn');
-            const downloadContent = buildExportHTML();
+            const originalText = btn?.querySelector('span')?.textContent;
+            if (btn) {
+                btn.disabled = true;
+                const label = btn.querySelector('span');
+                if (label) label.textContent = '準備圖片…';
+            }
+            // 分享亦必須使用離線匯出流程，否則 HTML 只保留原圖片網址，換裝置開啟便會失效。
+            const downloadContent = await buildExportHTMLWithImages();
+            if (btn) {
+                btn.disabled = false;
+                const label = btn.querySelector('span');
+                if (label && originalText) label.textContent = originalText;
+            }
             if (!downloadContent) {
                 showShareToast('冇內容可以分享，請先抽取文章。', true);
                 return;
