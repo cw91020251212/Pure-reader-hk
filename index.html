@@ -5744,19 +5744,9 @@
          */
         async function shareArticle() {
             const btn = document.getElementById('shareBtn');
-            const originalText = btn?.querySelector('span')?.textContent;
-            if (btn) {
-                btn.disabled = true;
-                const label = btn.querySelector('span');
-                if (label) label.textContent = '準備圖片…';
-            }
-            // 分享亦必須使用離線匯出流程，否則 HTML 只保留原圖片網址，換裝置開啟便會失效。
-            const downloadContent = await buildExportHTMLWithImages();
-            if (btn) {
-                btn.disabled = false;
-                const label = btn.querySelector('span');
-                if (label && originalText) label.textContent = originalText;
-            }
+            // 必須同步建立 File；await 會失去 Android navigator.share 的用戶手勢權限。
+            // 文章載入時已預先處理可讀取的圖片，這裡沿用舊版同步匯出流程。
+            const downloadContent = buildExportHTML();
             if (!downloadContent) {
                 showShareToast('冇內容可以分享，請先抽取文章。', true);
                 return;
