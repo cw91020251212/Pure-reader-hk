@@ -1,7 +1,7 @@
 /* 版本號一定要跟住 index.html 改動遞增：activate 事件會刪走所有名唔同嘅
  * 舊快取，咁樣新功能（貼上文字產生文章）才唔會被舊快取覆蓋。 */
 // 每次修正 App shell 都必須升級版本，否則瀏覽器可能繼續顯示舊 index.html。
-const CACHE_NAME = 'pureread-hk-v1.22';
+const CACHE_NAME = 'pureread-hk-v1.23';
 const APP_SHELL = [
   './', './index.html', './manifest.json', './favicon.ico',
   './assets/icon.jpeg', './assets/icon-192.png', './assets/icon-512.png',
@@ -109,7 +109,9 @@ self.addEventListener('fetch', event => {
    * 對唔上，結果離線開 App 會白畫面。現在導航失敗時明確回退到 index.html。 */
   event.respondWith((async () => {
     try {
-      const fresh = await fetch(event.request);
+      const fresh = event.request.mode === 'navigate'
+        ? await fetch(event.request, { cache: 'reload' })
+        : await fetch(event.request);
       // 順手把成功取得的 app shell 更新入快取（stale-while-revalidate）
       if (fresh && fresh.ok && new URL(event.request.url).origin === self.location.origin) {
         const cache = await caches.open(CACHE_NAME);
