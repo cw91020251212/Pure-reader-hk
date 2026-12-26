@@ -2664,6 +2664,7 @@
         async function processLocalFile(file, sourceLabel = '檔案') {
             if (!file) return;
             resetUI();
+            setCurrentArticleUrl('');
             lastLocalFileImportMessage = '';
             setDocumentPickerState(file, 'loading');
             document.getElementById('loadingIcon').classList.remove('hidden');
