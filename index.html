@@ -3870,7 +3870,7 @@
             installBrokenImageRecovery(contentArea);
             installImageMoveControls(contentArea);
             // 文章載入後自動收集可讀取的圖片；清理／刪除仍可在之後照常使用。
-            preloadImagesForOffline(contentArea);
+            prepareArticleImagesForSharing(contentArea);
             updateCleanupPanels();
             
             const articleContainer = document.getElementById('articleContainer');
@@ -5063,6 +5063,55 @@
          * 用戶點擊手勢內叫 navigator.share()，中間 await 過就會失去
          * transient activation，Android 會直接擲 NotAllowedError。
          */
+        const IMAGE_PROXY_BASE_URL = 'https://purereader-image-proxy.buspulse-hk.workers.dev/';
+        let articleImagesPreparing = false;
+        let articleImagePreparationToken = 0;
+
+        function imageUrlForEmbedding(src) {
+            try {
+                const url = new URL(src, location.href);
+                if (url.protocol !== 'https:' || url.hostname !== 'imgs.gotrip.hk' || url.port ||
+                    url.username || url.password || !url.pathname.startsWith('/wp-content/uploads/') ||
+                    !/\.(?:jpe?g|png|webp|gif)$/i.test(url.pathname)) return src;
+                return `${IMAGE_PROXY_BASE_URL}?url=${encodeURIComponent(url.href)}`;
+            } catch {
+                return src;
+            }
+        }
+
+        function fetchImageForEmbedding(src) {
+            const requestUrl = imageUrlForEmbedding(src);
+            return fetch(requestUrl, {
+                mode: 'cors',
+                credentials: requestUrl === src ? 'include' : 'omit',
+                cache: 'force-cache'
+            });
+        }
+
+        function prepareArticleImagesForSharing(root) {
+            const token = ++articleImagePreparationToken;
+            articleImagesPreparing = true;
+            const btn = document.getElementById('shareBtn');
+            const label = btn?.querySelector('span');
+            if (btn) {
+                if (!btn.dataset.preparingLabel && label) btn.dataset.preparingLabel = label.textContent;
+                btn.disabled = true;
+            }
+            if (label) label.textContent = '正在準備圖片…';
+
+            return preloadImagesForOffline(root)
+                .catch(error => console.error('準備分享圖片失敗:', error))
+                .finally(() => {
+                    if (token !== articleImagePreparationToken) return;
+                    articleImagesPreparing = false;
+                    if (btn) {
+                        btn.disabled = false;
+                        if (label && btn.dataset.preparingLabel) label.textContent = btn.dataset.preparingLabel;
+                        delete btn.dataset.preparingLabel;
+                    }
+                });
+        }
+
         async function preloadImagesForOffline(root) {
             if (!root) return;
             const images = Array.from(root.querySelectorAll('img[src]'));
@@ -5071,7 +5120,7 @@
                 if (!src || src.startsWith('data:') || src.startsWith('blob:') || img.dataset.imagePreloaded === '1') return;
                 img.dataset.imagePreloaded = '1';
                 try {
-                    const response = await fetch(src, { mode: 'cors', credentials: 'include', cache: 'force-cache' });
+                    const response = await fetchImageForEmbedding(src);
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     const blob = await response.blob();
                     if (!blob.type.startsWith('image/')) throw new Error('不是圖片檔案');
@@ -5096,7 +5145,7 @@
                 const src = img.getAttribute('src') || '';
                 if (!src || src.startsWith('data:') || src.startsWith('blob:')) continue;
                 try {
-                    const response = await fetch(src, { mode: 'cors', credentials: 'include', cache: 'force-cache' });
+                    const response = await fetchImageForEmbedding(src);
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     const blob = await response.blob();
                     if (!blob.type.startsWith('image/')) throw new Error('不是圖片檔案');
@@ -5745,8 +5794,13 @@
          */
         async function shareArticle() {
             const btn = document.getElementById('shareBtn');
-            // 必須同步建立 File；await 會失去 Android navigator.share 的用戶手勢權限。
-            // 文章載入時已預先處理可讀取的圖片，這裡沿用舊版同步匯出流程。
+            if (articleImagesPreparing) {
+                showShareToast('圖片仍在準備中，完成後再按「分享」。');
+                return;
+            }
+            const failedImageCount = contentArea.querySelectorAll('img[data-image-embed-failed="1"]').length;
+            if (failedImageCount) showShareToast(`有 ${failedImageCount} 張圖片未能內嵌，WhatsApp 可能無法顯示。`, true);
+            // 圖片已在背景內嵌；這裡同步建立 File，保留 Android navigator.share 的用戶手勢。
             const downloadContent = buildExportHTML();
             if (!downloadContent) {
                 showShareToast('冇內容可以分享，請先抽取文章。', true);

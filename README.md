@@ -18,3 +18,7 @@
 4. 等 GitHub Pages 發佈後，用 HTTPS 網址開啟 `index.html`。
 
 `manifest.json`、`sw.js` 同 `assets/icon.jpeg` 必須按原本資料夾結構放置，否則 Android 分享功能唔會註冊。
+
+## 外站圖片內嵌
+
+GoTrip 圖片由 `cloudflare/pure-reader-image-proxy.mjs` 協助下載，因為圖片來源不允許瀏覽器直接跨站讀取。代理只接受 `https://imgs.gotrip.hk/wp-content/uploads/` 下的 JPEG、PNG、WebP 或 GIF，每張最多 5 MB，並只允許本網站來源呼叫。部署此 Worker 時，在 `cloudflare/` 目錄執行 `wrangler deploy`；若改用另一個 Cloudflare 帳戶，亦須更新 `index.html` 內的 `IMAGE_PROXY_BASE_URL`。

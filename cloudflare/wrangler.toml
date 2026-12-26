@@ -1,0 +1,4 @@
+name = "purereader-image-proxy"
+main = "pure-reader-image-proxy.mjs"
+compatibility_date = "2026-12-26"
+workers_dev = true
