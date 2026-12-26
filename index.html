@@ -1220,7 +1220,10 @@
                 button.setAttribute('aria-expanded', String(finishToolsOpen));
                 button.textContent = finishToolsOpen ? '✅ 收起完成文章' : '✅ 完成文章';
             }
-            if (finishToolsOpen) bringPanelIntoView(panel);
+            if (finishToolsOpen) {
+                prepareArticleImagesForSharing(contentArea);
+                bringPanelIntoView(panel);
+            }
         }
 
         function clearUrlHistory() {
@@ -1673,6 +1676,7 @@
                 imgs.forEach(img => {
                     const currentSrc = img.getAttribute('src') || '';
                     const currentSrcset = img.getAttribute('srcset') || '';
+                    if (/^(?:data:image\/|blob:)/i.test(currentSrc)) return;
                     if (!currentSrc || isPlaceholderImageUrl(currentSrc) || isPlaceholderImageUrl(currentSrcset)) {
                         img.setAttribute('src', resolvedHref);
                         img.removeAttribute('srcset');
@@ -1793,12 +1797,14 @@
                 ]);
                 const srcset = el.getAttribute('srcset');
                 const currentSrc = el.getAttribute('src');
-                
+                const embeddedImage = el.tagName === 'IMG' && /^(?:data:image\/|blob:)/i.test(currentSrc || '');
+                if (embeddedImage) el.closest('picture')?.querySelectorAll('source').forEach(source => source.remove());
+
                 const bestSrcset = lazySrcset || srcset || '';
-                let bestSrc = (lazySrc && (isPlaceholderImageUrl(currentSrc) || !currentSrc)) ? lazySrc : (lazySrc || currentSrc);
+                let bestSrc = embeddedImage ? currentSrc : ((lazySrc && (isPlaceholderImageUrl(currentSrc) || !currentSrc)) ? lazySrc : (lazySrc || currentSrc));
 
                 // 若 src 係佔位圖（default.jpg）而 srcset 有真圖，改用 srcset 中最大的一個
-                if ((!bestSrc || isPlaceholderImageUrl(bestSrc)) && bestSrcset) {
+                if (!embeddedImage && (!bestSrc || isPlaceholderImageUrl(bestSrc)) && bestSrcset) {
                     const fromSet = largestFromSrcset(bestSrcset);
                     if (fromSet) bestSrc = fromSet;
                 }
@@ -5066,13 +5072,16 @@
         const IMAGE_PROXY_BASE_URL = 'https://purereader-image-proxy.buspulse-hk.workers.dev/';
         let articleImagesPreparing = false;
         let articleImagePreparationToken = 0;
+        const imagePreparationTasks = new WeakMap();
 
         function imageUrlForEmbedding(src) {
             try {
                 const url = new URL(src, location.href);
-                if (url.protocol !== 'https:' || url.hostname !== 'imgs.gotrip.hk' || url.port ||
-                    url.username || url.password || !url.pathname.startsWith('/wp-content/uploads/') ||
-                    !/\.(?:jpe?g|png|webp|gif)$/i.test(url.pathname)) return src;
+                const isDefaultAvatar = src === 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
+                const isGoTripUpload = url.protocol === 'https:' && url.hostname === 'imgs.gotrip.hk' && !url.port &&
+                    !url.username && !url.password && !url.hash && !url.search && url.pathname.startsWith('/wp-content/uploads/') &&
+                    /\.(?:jpe?g|png|webp|gif)$/i.test(url.pathname);
+                if (!isDefaultAvatar && !isGoTripUpload) return src;
                 return `${IMAGE_PROXY_BASE_URL}?url=${encodeURIComponent(url.href)}`;
             } catch {
                 return src;
@@ -5115,24 +5124,31 @@
         async function preloadImagesForOffline(root) {
             if (!root) return;
             const images = Array.from(root.querySelectorAll('img[src]'));
-            await Promise.all(images.map(async (img) => {
+            await Promise.all(images.map((img) => {
                 const src = img.getAttribute('src') || '';
-                if (!src || src.startsWith('data:') || src.startsWith('blob:') || img.dataset.imagePreloaded === '1') return;
-                img.dataset.imagePreloaded = '1';
-                try {
-                    const response = await fetchImageForEmbedding(src);
-                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                    const blob = await response.blob();
-                    if (!blob.type.startsWith('image/')) throw new Error('不是圖片檔案');
-                    if (!img.isConnected) return;
-                    img.setAttribute('data-original-src', src);
-                    img.setAttribute('src', await blobToDataURL(blob));
-                    img.removeAttribute('srcset');
-                    img.removeAttribute('sizes');
-                    img.dataset.imageEmbedded = '1';
-                } catch (error) {
-                    img.dataset.imageEmbedFailed = '1';
-                }
+                if (!src || src.startsWith('data:') || src.startsWith('blob:')) return;
+                if (imagePreparationTasks.has(img)) return imagePreparationTasks.get(img);
+                const task = (async () => {
+                    try {
+                        const response = await fetchImageForEmbedding(src);
+                        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                        const blob = await response.blob();
+                        if (!blob.type.startsWith('image/')) throw new Error('不是圖片檔案');
+                        const dataUrl = await blobToDataURL(blob);
+                        if (!img.isConnected || img.getAttribute('src') !== src) return;
+                        img.setAttribute('data-original-src', src);
+                        img.setAttribute('src', dataUrl);
+                        img.removeAttribute('srcset');
+                        img.removeAttribute('sizes');
+                        img.closest('picture')?.querySelectorAll('source').forEach(source => source.remove());
+                        img.removeAttribute('data-image-embed-failed');
+                        img.dataset.imageEmbedded = '1';
+                    } catch (error) {
+                        if (img.isConnected && img.getAttribute('src') === src) img.dataset.imageEmbedFailed = '1';
+                    }
+                })().finally(() => imagePreparationTasks.delete(img));
+                imagePreparationTasks.set(img, task);
+                return task;
             }));
         }
         async function buildExportHTMLWithImages() {

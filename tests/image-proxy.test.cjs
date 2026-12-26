@@ -46,6 +46,10 @@ test('unapproved hosts and paths are rejected before any network request', async
     'http://imgs.gotrip.hk/wp-content/uploads/image.jpg',
     'https://imgs.gotrip.hk/private/image.jpg',
     'https://imgs.gotrip.hk/wp-content/uploads/image.svg',
+    'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/other.jpg',
+    'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg?x=1',
+    'https://www.gotrip.hk:443/wp-content/themes/look-child/assets/images/default_avatar.jpg',
+    'https://WWW.GOTRIP.HK/wp-content/themes/look-child/assets/images/default_avatar.jpg',
   ]) {
     const response = await worker.handleRequest(proxyRequest(url), async () => {
       fetched = true;
@@ -55,6 +59,15 @@ test('unapproved hosts and paths are rejected before any network request', async
   }
 
   assert.equal(fetched, false);
+});
+
+test('the single GoTrip default author avatar is allowed', async () => {
+  const worker = await loadWorker();
+  const avatar = 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
+  const response = await worker.handleRequest(proxyRequest(avatar), async () =>
+    new Response(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]), { headers: { 'Content-Type': 'image/jpeg' } })
+  );
+  assert.equal(response.status, 200);
 });
 
 test('foreign origins, redirects, and non-raster responses are rejected', async () => {

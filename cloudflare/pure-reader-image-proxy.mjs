@@ -1,5 +1,6 @@
 const APP_ORIGIN = 'https://cw91020251212.github.io';
 const IMAGE_HOST = 'imgs.gotrip.hk';
+const DEFAULT_AVATAR_URL = 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
@@ -24,8 +25,9 @@ function validImageUrl(value) {
   if (!value || value.length > 4096) return null;
   try {
     const url = new URL(value);
+    if (value === DEFAULT_AVATAR_URL) return url;
     if (url.protocol !== 'https:' || url.hostname !== IMAGE_HOST || url.port ||
-        url.username || url.password || url.hash ||
+        url.username || url.password || url.hash || url.search ||
         !/^\/wp-content\/uploads\/.+\.(?:jpe?g|png|webp|gif)$/i.test(url.pathname)) return null;
     return url;
   } catch {

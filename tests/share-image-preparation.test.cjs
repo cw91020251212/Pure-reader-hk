@@ -26,6 +26,12 @@ test('only GoTrip upload images are routed through the dedicated proxy', () => {
   const routed = app.imageUrlForEmbedding(source);
   assert.equal(new URL(routed).origin, 'https://purereader-image-proxy.buspulse-hk.workers.dev');
   assert.equal(new URL(routed).searchParams.get('url'), source);
+  const avatar = 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
+  assert.equal(new URL(app.imageUrlForEmbedding(avatar)).searchParams.get('url'), avatar);
+  assert.equal(app.imageUrlForEmbedding('https://www.gotrip.hk/wp-content/themes/look-child/assets/images/other.jpg'), 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/other.jpg');
+  assert.equal(app.imageUrlForEmbedding(`${avatar}?x=1`), `${avatar}?x=1`);
+  const normalizedAvatar = avatar.replace('www.gotrip.hk', 'WWW.GOTRIP.HK:443');
+  assert.equal(app.imageUrlForEmbedding(normalizedAvatar), normalizedAvatar);
   assert.equal(app.imageUrlForEmbedding('https://other.example/image.jpg'), 'https://other.example/image.jpg');
   assert.equal(app.imageUrlForEmbedding('https://imgs.gotrip.hk/private/image.jpg'), 'https://imgs.gotrip.hk/private/image.jpg');
 });
@@ -43,6 +49,7 @@ test('preloading fetches GoTrip image bytes through the proxy and embeds them in
     getAttribute(name) { return this.attributes[name] ?? null; },
     setAttribute(name, value) { this.attributes[name] = value; },
     removeAttribute(name) { delete this.attributes[name]; },
+    closest() { return null; },
   };
   const calls = [];
   const app = vm.createContext({
@@ -63,6 +70,82 @@ test('preloading fetches GoTrip image bytes through the proxy and embeds them in
   assert.equal(image.attributes.src, 'data:image/jpeg;base64,QUJD');
   assert.equal(image.attributes.srcset, undefined);
   assert.equal(image.dataset.imageEmbedded, '1');
+});
+
+test('old failed-image markers do not prevent retrying and embedding the image', async () => {
+  const preparation = extractBetween(
+    '        const IMAGE_PROXY_BASE_URL =',
+    '        async function buildExportHTMLWithImages() {'
+  );
+  const image = {
+    dataset: { imagePreloaded: '1', imageEmbedFailed: '1' },
+    isConnected: true,
+    attributes: { src: 'https://imgs.gotrip.hk/wp-content/uploads/2026/12/story.jpg' },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) {
+      delete this.attributes[name];
+      if (name === 'data-image-embed-failed') delete this.dataset.imageEmbedFailed;
+    },
+    closest() { return null; },
+  };
+  const app = vm.createContext({
+    URL,
+    location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/' },
+    fetch: async () => ({ ok: true, blob: async () => ({ type: 'image/jpeg' }) }),
+    blobToDataURL: async () => 'data:image/jpeg;base64,QUJD',
+  });
+  vm.runInContext(`${preparation}\nglobalThis.preload = preloadImagesForOffline;`, app);
+  await app.preload({ querySelectorAll: () => [image] });
+  assert.equal(image.attributes.src, 'data:image/jpeg;base64,QUJD');
+  assert.equal(image.dataset.imageEmbedFailed, undefined);
+});
+
+test('normalization preserves an embedded image over its old lazy-loading URL', () => {
+  const code = extractBetween('        function normalizeMediaSources(root, baseUrl = \'\') {', '        function addCoverImage');
+  const attrs = { src: 'data:image/jpeg;base64,QUJD', 'data-src': 'https://imgs.gotrip.hk/wp-content/uploads/2026/12/story.jpg' };
+  const img = {
+    tagName: 'IMG', style: { setProperty() {}, removeProperty() {} },
+    getAttribute: name => attrs[name] || null,
+    setAttribute: (name, value) => { attrs[name] = value; },
+    removeAttribute: name => { delete attrs[name]; },
+    closest: () => null,
+  };
+  const app = vm.createContext({
+    stripFixedLayout() {}, firstUsableMediaValue: (el, names) => names.map(n => el.getAttribute(n)).find(Boolean) || '',
+    isPlaceholderImageUrl: value => /data:image\/gif/i.test(value || ''),
+    largestFromSrcset: () => '', resolveMediaUrl: value => value, toOriginalImageUrl: value => value,
+  });
+  vm.runInContext(`${code}\nglobalThis.normalize = normalizeMediaSources;`, app);
+  app.normalize({ querySelectorAll: () => [img] });
+  assert.equal(attrs.src, 'data:image/jpeg;base64,QUJD');
+});
+
+test('linked-image recovery preserves a real embedded GIF', () => {
+  const code = extractBetween('        function promoteLinkedImageTargets(root, baseUrl = \'\') {', '        function resolveMediaUrl');
+  const attrs = { src: 'data:image/gif;base64,R0lGODlh' };
+  const img = { getAttribute: name => attrs[name] || null, setAttribute: (name, value) => { attrs[name] = value; }, removeAttribute: name => { delete attrs[name]; } };
+  const anchor = { getAttribute: () => 'https://imgs.gotrip.hk/wp-content/uploads/2026/12/story.gif', querySelectorAll: () => [img] };
+  const app = vm.createContext({ isLikelyImageUrl: () => true, resolveMediaUrl: value => value, isPlaceholderImageUrl: value => /data:image\/gif/i.test(value || '') });
+  vm.runInContext(`${code}\nglobalThis.promote = promoteLinkedImageTargets;`, app);
+  app.promote({ querySelectorAll: () => [anchor] });
+  assert.equal(attrs.src, 'data:image/gif;base64,R0lGODlh');
+});
+
+test('opening finish tools prepares the current article after saved edits or cleanup', () => {
+  const code = extractBetween('        function toggleFinishTools(forceOpen) {', '        function clearUrlHistory() {');
+  let preparations = 0;
+  const panel = { classList: { toggle() {} } };
+  const app = vm.createContext({
+    document: { getElementById: id => id === 'finishToolsPanel' ? panel : null, querySelectorAll: () => [], querySelector: () => null },
+    finishToolsOpen: false,
+    contentArea: {},
+    prepareArticleImagesForSharing: () => { preparations++; },
+    updateCleanupPanels() {}, bringPanelIntoView() {},
+  });
+  vm.runInContext(`${code}\nglobalThis.openFinish = toggleFinishTools;`, app);
+  app.openFinish(true);
+  assert.equal(preparations, 1);
 });
 
 test('share button stays disabled until background image preparation completes', async () => {
