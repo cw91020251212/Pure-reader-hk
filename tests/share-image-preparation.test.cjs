@@ -147,31 +147,32 @@ test('opening finish tools prepares the current article after saved edits or cle
   assert.equal(preparations, 1);
 });
 
-test('share button stays disabled until background image preparation completes', async () => {
+test('all share buttons stay disabled until background image preparation completes', async () => {
   const preparation = extractBetween(
     '        const IMAGE_PROXY_BASE_URL =',
     '        async function buildExportHTMLWithImages() {'
   );
   let finishPreparation;
   const pendingPreparation = new Promise(resolve => { finishPreparation = resolve; });
-  const label = { textContent: '分享' };
-  const button = { dataset: {}, disabled: false, querySelector: () => label };
+  const labels = ['分享預覽圖', '分享 HTML 檔', '試驗：同時分享圖＋HTML'].map(textContent => ({ textContent }));
+  const buttons = labels.map(label => ({ dataset: {}, disabled: false, querySelector: () => label }));
+  const buttonIds = { shareBtn: buttons[0], shareHtmlBtn: buttons[1], shareBothBtn: buttons[2] };
   const app = vm.createContext({
     URL,
     location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/' },
-    document: { getElementById: () => button },
+    document: { getElementById: id => buttonIds[id] || null },
     console: { error() {} },
   });
   vm.runInContext(`${preparation}\nglobalThis.prepare = prepareArticleImagesForSharing;`, app);
   app.preloadImagesForOffline = () => pendingPreparation;
 
   const pending = app.prepare({});
-  assert.equal(button.disabled, true);
-  assert.match(label.textContent, /準備圖片/);
+  assert.ok(buttons.every(button => button.disabled));
+  assert.ok(labels.every(label => /準備圖片/.test(label.textContent)));
   finishPreparation();
   await pending;
-  assert.equal(button.disabled, false);
-  assert.equal(label.textContent, '分享');
+  assert.ok(buttons.every(button => !button.disabled));
+  assert.deepEqual(labels.map(label => label.textContent), ['分享預覽圖', '分享 HTML 檔', '試驗：同時分享圖＋HTML']);
 });
 
 function makeShareApp(preparing) {
@@ -320,6 +321,18 @@ test('share sends only the HTML file when the user chooses the HTML action', asy
   await pending;
 });
 
+test('experimental action shares the preview image and HTML together without caption text', async () => {
+  const app = makePreviewShareApp();
+  const pending = app.context.runShareArticle('both');
+  assert.equal(app.sharedCalls.length, 1);
+  assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章-預覽.jpg', '示範文章.html']);
+  assert.equal(app.sharedCalls[0].files[0].type, 'image/jpeg');
+  assert.equal(app.sharedCalls[0].files[1].type, 'text/html');
+  assert.equal(app.sharedCalls[0].title, undefined);
+  assert.equal(app.sharedCalls[0].text, undefined);
+  await pending;
+});
+
 test('when a file cannot be shared, it is downloaded instead of silently sending text only', async () => {
   const app = makePreviewShareApp({ canShare: () => false });
   await app.context.runShareArticle('html');
@@ -346,9 +359,11 @@ test('share button stays disabled until background preview rendering finishes', 
   const previewPending = new Promise(resolve => { finishPreview = resolve; });
   const previewLabel = { textContent: '分享預覽圖' };
   const htmlLabel = { textContent: '分享 HTML 檔' };
+  const bothLabel = { textContent: '試驗：同時分享圖＋HTML' };
   const previewButton = { dataset: {}, disabled: false, querySelector: () => previewLabel };
   const htmlButton = { dataset: {}, disabled: false, querySelector: () => htmlLabel };
-  const buttons = { shareBtn: previewButton, shareHtmlBtn: htmlButton };
+  const bothButton = { dataset: {}, disabled: false, querySelector: () => bothLabel };
+  const buttons = { shareBtn: previewButton, shareHtmlBtn: htmlButton, shareBothBtn: bothButton };
   const app = vm.createContext({
     URL,
     location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/' },
@@ -363,14 +378,18 @@ test('share button stays disabled until background preview rendering finishes', 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(previewButton.disabled, true);
   assert.equal(htmlButton.disabled, true);
+  assert.equal(bothButton.disabled, true);
   assert.match(previewLabel.textContent, /準備圖片/);
   assert.match(htmlLabel.textContent, /準備圖片/);
+  assert.match(bothLabel.textContent, /準備圖片/);
   finishPreview({ file: new File(['preview'], '文章-預覽.jpg', { type: 'image/jpeg' }), details: { title: '文章', imageSrc: '' } });
   await pending;
   assert.equal(previewButton.disabled, false);
   assert.equal(htmlButton.disabled, false);
+  assert.equal(bothButton.disabled, false);
   assert.equal(previewLabel.textContent, '分享預覽圖');
   assert.equal(htmlLabel.textContent, '分享 HTML 檔');
+  assert.equal(bothLabel.textContent, '試驗：同時分享圖＋HTML');
 });
 
 test('when the preview is not ready, the preview action does not send a text-only message', async () => {
@@ -386,4 +405,12 @@ test('unsupported preview sharing downloads the preview instead of sending the s
   assert.equal(app.sharedCalls.length, 0);
   assert.equal(app.downloadCount, 1);
   assert.match(app.toasts[0].message, /儲存|下載/);
+});
+
+test('unsupported experimental sharing downloads both files and directs to separate actions', async () => {
+  const app = makePreviewShareApp({ canShare: () => false });
+  await app.context.runShareArticle('both');
+  assert.equal(app.sharedCalls.length, 0);
+  assert.equal(app.downloadCount, 2);
+  assert.match(app.toasts[0].message, /分開/);
 });

@@ -657,7 +657,11 @@
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                         <span>儲存檔案</span>
                     </button>
-                    <p class="basis-full text-xs font-medium text-slate-600">WhatsApp 請分開分享：先傳預覽圖，再傳 HTML 檔；兩次選同一個對話。</p>
+                    <p class="basis-full text-xs font-medium text-slate-600">可試驗一次分享圖＋HTML；若 WhatsApp 未收到兩個檔案，請改用以下按鈕分開分享。</p>
+                    <button id="shareBothBtn" type="button" onclick="shareArticle('both')" data-title="試驗：圖＋HTML 一起分享" data-intro="試驗一次分享預覽圖和 HTML 檔；若 WhatsApp 沒有完整收到兩個檔案，請用下面兩個按鈕分開分享。" class="w-full sm:w-auto bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold px-5 py-3 rounded-xl border border-amber-300 transition-colors flex items-center justify-center gap-2 shadow-sm">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7h10m0 0l-3-3m3 3l-3 3m9 10H10m0 0l3-3m-3 3l3 3" /></svg>
+                        <span>試驗：圖＋HTML 一起分享</span>
+                    </button>
                     <button id="shareBtn" onclick="shareArticle('preview')" data-title="分享預覽圖" data-intro="先將文章預覽圖分享至 WhatsApp；之後再按「分享 HTML 檔」，兩次選同一個對話。" class="w-full sm:w-auto bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold px-5 py-3 rounded-xl border border-sky-300 transition-colors flex items-center justify-center gap-2 shadow-sm">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342A3 3 0 106.316 10.658m2.368 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684zm0-12.632a3 3 0 105.368-2.684 3 3 0 00-5.368 2.684z" /></svg>
                         <span>分享預覽圖</span>
@@ -5220,7 +5224,7 @@
             articleImagesPreparing = true;
             sharePreviewFile = null;
             sharePreviewMeta = null;
-            const buttons = ['shareBtn', 'shareHtmlBtn'].map(id => document.getElementById(id)).filter(Boolean);
+            const buttons = ['shareBtn', 'shareHtmlBtn', 'shareBothBtn'].map(id => document.getElementById(id)).filter(Boolean);
             buttons.forEach(btn => {
                 const label = btn.querySelector('span');
                 if (!btn.dataset.preparingLabel && label) btn.dataset.preparingLabel = label.textContent;
@@ -5943,10 +5947,11 @@
             URL.revokeObjectURL(url);
         }
 
-        /** 分享操作每次只傳一個檔案；部分接收 App 會忽略混合類型附件。 */
+        /** 保留分開分享作後備，另提供雙檔試驗模式。 */
         async function shareArticle(fileKind = 'html') {
             const isPreview = fileKind === 'preview';
-            const fileLabel = isPreview ? '預覽圖' : 'HTML 檔';
+            const isCombined = fileKind === 'both';
+            const fileLabel = isCombined ? '預覽圖和 HTML 檔' : isPreview ? '預覽圖' : 'HTML 檔';
             if (articleImagesPreparing) {
                 showShareToast('圖片仍在準備中，完成後再按「分享」。');
                 return;
@@ -5956,7 +5961,7 @@
                 showShareToast('文章內容已更新，正在準備預覽圖，完成後再按「分享」。');
                 return;
             }
-            if (isPreview && (!sharePreviewFile || !isSharePreviewCurrent(contentArea))) {
+            if ((isPreview || isCombined) && (!sharePreviewFile || !isSharePreviewCurrent(contentArea))) {
                 prepareArticleImagesForSharing(contentArea);
                 showShareToast('正在準備預覽圖，完成後再按「分享預覽圖」。');
                 return;
@@ -5965,28 +5970,33 @@
             if (failedImageCount) showShareToast(`有 ${failedImageCount} 張圖片未能內嵌，HTML 檔可能無法顯示。`, true);
 
             const title = articleTitle || '純淨文章';
-            let file = sharePreviewFile;
+            const files = [];
+            if (isPreview || isCombined) files.push(sharePreviewFile);
             if (!isPreview) {
                 const downloadContent = buildExportHTML();
                 if (!downloadContent) {
                     showShareToast('冇內容可以分享，請先抽取文章。', true);
                     return;
                 }
-                file = new File([downloadContent], exportFileName(), { type: 'text/html' });
+                files.push(new File([downloadContent], exportFileName(), { type: 'text/html' }));
             }
             const canShareFile = () => {
-                try { return !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [file] }); }
+                try { return !!navigator.share && !!navigator.canShare && navigator.canShare({ files }); }
                 catch (error) { return false; }
             };
 
             if (!canShareFile()) {
-                downloadShareFile(file);
-                showShareToast(`此瀏覽器未能直接分享${fileLabel}，已下載；請在 WhatsApp 附加這個檔案。`, true);
+                files.forEach(downloadShareFile);
+                showShareToast(isCombined
+                    ? '此瀏覽器未能同時分享兩個檔案，已分別下載；請改用下方兩個按鈕分開分享。'
+                    : `此瀏覽器未能直接分享${fileLabel}，已下載；請在 WhatsApp 附加這個檔案。`, true);
                 return;
             }
             try {
-                await navigator.share(isPreview ? { files: [file] } : { files: [file], title, text: title });
-                showShareToast(`已交出${fileLabel}；請在 WhatsApp 確認附件顯示後再傳送。`);
+                await navigator.share(isPreview || isCombined ? { files } : { files, title, text: title });
+                showShareToast(isCombined
+                    ? '已交出兩個檔案；請在 WhatsApp 確認預覽圖和 HTML 都顯示後再傳送。'
+                    : `已交出${fileLabel}；請在 WhatsApp 確認附件顯示後再傳送。`);
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
                 console.error('分享檔案失敗:', err);
