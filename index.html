@@ -5077,11 +5077,7 @@
         function imageUrlForEmbedding(src) {
             try {
                 const url = new URL(src, location.href);
-                const isDefaultAvatar = src === 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
-                const isGoTripUpload = url.protocol === 'https:' && url.hostname === 'imgs.gotrip.hk' && !url.port &&
-                    !url.username && !url.password && !url.hash && !url.search && url.pathname.startsWith('/wp-content/uploads/') &&
-                    /\.(?:jpe?g|png|webp|gif)$/i.test(url.pathname);
-                if (!isDefaultAvatar && !isGoTripUpload) return src;
+                if (url.protocol !== 'https:' || url.origin === location.origin) return src;
                 return `${IMAGE_PROXY_BASE_URL}?url=${encodeURIComponent(url.href)}`;
             } catch {
                 return src;
@@ -5090,10 +5086,11 @@
 
         function fetchImageForEmbedding(src) {
             const requestUrl = imageUrlForEmbedding(src);
+            const sameOrigin = new URL(requestUrl, location.href).origin === location.origin;
             return fetch(requestUrl, {
                 mode: 'cors',
-                credentials: requestUrl === src ? 'include' : 'omit',
-                cache: 'force-cache'
+                credentials: sameOrigin ? 'same-origin' : 'omit',
+                cache: requestUrl === src ? 'force-cache' : 'no-store'
             });
         }
 

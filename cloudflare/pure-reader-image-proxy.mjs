@@ -1,6 +1,4 @@
 const APP_ORIGIN = 'https://cw91020251212.github.io';
-const IMAGE_HOST = 'imgs.gotrip.hk';
-const DEFAULT_AVATAR_URL = 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
@@ -25,10 +23,10 @@ function validImageUrl(value) {
   if (!value || value.length > 4096) return null;
   try {
     const url = new URL(value);
-    if (value === DEFAULT_AVATAR_URL) return url;
-    if (url.protocol !== 'https:' || url.hostname !== IMAGE_HOST || url.port ||
-        url.username || url.password || url.hash || url.search ||
-        !/^\/wp-content\/uploads\/.+\.(?:jpe?g|png|webp|gif)$/i.test(url.pathname)) return null;
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+    const isIpLiteral = hostname.startsWith('[') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
+    const isLocalHostname = hostname === 'localhost' || /\.(?:localhost|local|internal|test|example|invalid)$/.test(hostname);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash || isIpLiteral || isLocalHostname) return null;
     return url;
   } catch {
     return null;
@@ -70,7 +68,7 @@ async function readLimitedBody(body) {
   return bytes;
 }
 
-export async function handleRequest(request, upstreamFetch = fetch) {
+export async function handleRequest(request, upstreamFetch = fetch, rateLimiter) {
   const origin = request.headers.get('Origin');
   if (origin !== APP_ORIGIN) return textResponse(403, 'Forbidden', origin);
 
@@ -87,11 +85,21 @@ export async function handleRequest(request, upstreamFetch = fetch) {
   const imageUrl = values.length === 1 ? validImageUrl(values[0]) : null;
   if (!imageUrl) return textResponse(403, 'Image URL not allowed', origin);
 
+  if (rateLimiter) {
+    try {
+      const { success } = await rateLimiter.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' });
+      if (!success) return textResponse(429, 'Too many requests', origin);
+    } catch {
+      return textResponse(503, 'Image proxy unavailable', origin);
+    }
+  }
+
   try {
     const upstream = await upstreamFetch(imageUrl.href, {
       method: 'GET',
       redirect: 'manual',
       headers: { Accept: 'image/jpeg,image/png,image/webp,image/gif' },
+      cache: 'no-store',
       signal: AbortSignal.timeout(10000),
     });
     if (!upstream.ok) return textResponse(502, 'Image source unavailable', origin);
@@ -112,7 +120,6 @@ export async function handleRequest(request, upstreamFetch = fetch) {
     headers.set('Access-Control-Allow-Origin', APP_ORIGIN);
     headers.set('Content-Type', type);
     headers.set('Content-Length', String(bytes.byteLength));
-    headers.set('Cache-Control', 'public, max-age=3600');
     return new Response(bytes, { status: 200, headers });
   } catch {
     return textResponse(502, 'Image source unavailable', origin);
@@ -120,7 +127,7 @@ export async function handleRequest(request, upstreamFetch = fetch) {
 }
 
 export default {
-  fetch(request) {
-    return handleRequest(request);
+  fetch(request, env) {
+    return handleRequest(request, fetch, env?.IMAGE_PROXY_RATE_LIMITER);
   },
 };

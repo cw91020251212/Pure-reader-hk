@@ -14,38 +14,37 @@ function extractBetween(startMarker, endMarker) {
   return html.slice(start, end);
 }
 
-test('only GoTrip upload images are routed through the dedicated proxy', () => {
+test('all cross-origin HTTPS article images use the shared proxy regardless of CDN', () => {
   const helper = extractBetween(
-    '        function imageUrlForEmbedding(src) {',
-    '        async function preloadImagesForOffline(root) {'
+    '        const IMAGE_PROXY_BASE_URL =',
+    '        function fetchImageForEmbedding(src) {'
   );
-  const app = vm.createContext({ URL, IMAGE_PROXY_BASE_URL: 'https://purereader-image-proxy.buspulse-hk.workers.dev/', location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/' } });
+  const app = vm.createContext({ URL, IMAGE_PROXY_BASE_URL: 'https://purereader-image-proxy.buspulse-hk.workers.dev/', location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/', origin: 'https://cw91020251212.github.io' } });
   vm.runInContext(`${helper}\nglobalThis.imageUrlForEmbedding = imageUrlForEmbedding;`, app);
 
-  const source = 'https://imgs.gotrip.hk/wp-content/uploads/2026/12/story.jpg';
-  const routed = app.imageUrlForEmbedding(source);
-  assert.equal(new URL(routed).origin, 'https://purereader-image-proxy.buspulse-hk.workers.dev');
-  assert.equal(new URL(routed).searchParams.get('url'), source);
-  const avatar = 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/default_avatar.jpg';
-  assert.equal(new URL(app.imageUrlForEmbedding(avatar)).searchParams.get('url'), avatar);
-  assert.equal(app.imageUrlForEmbedding('https://www.gotrip.hk/wp-content/themes/look-child/assets/images/other.jpg'), 'https://www.gotrip.hk/wp-content/themes/look-child/assets/images/other.jpg');
-  assert.equal(app.imageUrlForEmbedding(`${avatar}?x=1`), `${avatar}?x=1`);
-  const normalizedAvatar = avatar.replace('www.gotrip.hk', 'WWW.GOTRIP.HK:443');
-  assert.equal(app.imageUrlForEmbedding(normalizedAvatar), normalizedAvatar);
-  assert.equal(app.imageUrlForEmbedding('https://other.example/image.jpg'), 'https://other.example/image.jpg');
-  assert.equal(app.imageUrlForEmbedding('https://imgs.gotrip.hk/private/image.jpg'), 'https://imgs.gotrip.hk/private/image.jpg');
+  for (const source of [
+    'https://imgs.gotrip.hk/wp-content/uploads/2026/12/story.jpg',
+    'https://resource02.ulifestyle.com.hk/ulcms/content/article/image/w600/2026/12/story.jpg',
+    'https://cdn.example.net/image?id=42&format=webp&token=sample',
+  ]) {
+    const routed = app.imageUrlForEmbedding(source);
+    assert.equal(new URL(routed).origin, 'https://purereader-image-proxy.buspulse-hk.workers.dev');
+    assert.equal(new URL(routed).searchParams.get('url'), source);
+  }
+  const sameOrigin = 'https://cw91020251212.github.io/Pure-reader-hk/assets/test.jpg';
+  assert.equal(app.imageUrlForEmbedding(sameOrigin), sameOrigin);
 });
 
-test('preloading fetches GoTrip image bytes through the proxy and embeds them in the article', async () => {
+test('preloading fetches eZone CDN image bytes through the shared proxy and embeds them in the article', async () => {
   const preparation = extractBetween(
     '        const IMAGE_PROXY_BASE_URL =',
     '        async function buildExportHTMLWithImages() {'
   );
-  const source = 'https://imgs.gotrip.hk/wp-content/uploads/2026/12/story.jpg';
+  const source = 'https://resource02.ulifestyle.com.hk/ulcms/content/article/image/w600/2026/12/story.jpg';
   const image = {
     dataset: {},
     isConnected: true,
-    attributes: { src: source, srcset: 'https://imgs.gotrip.hk/wp-content/uploads/2026/12/small.jpg 1x' },
+    attributes: { src: source, srcset: 'https://resource02.ulifestyle.com.hk/ulcms/content/article/image/w600/2026/12/small.jpg 1x' },
     getAttribute(name) { return this.attributes[name] ?? null; },
     setAttribute(name, value) { this.attributes[name] = value; },
     removeAttribute(name) { delete this.attributes[name]; },

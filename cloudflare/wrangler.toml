@@ -2,3 +2,11 @@ name = "purereader-image-proxy"
 main = "pure-reader-image-proxy.mjs"
 compatibility_date = "2026-12-26"
 workers_dev = true
+
+[[ratelimits]]
+name = "IMAGE_PROXY_RATE_LIMITER"
+namespace_id = "2026122801"
+
+[ratelimits.simple]
+limit = 120
+period = 60
