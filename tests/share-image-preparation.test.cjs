@@ -189,6 +189,8 @@ function makeShareApp(preparing) {
     },
     articleImagesPreparing: preparing,
     articleTitle: '测试文章',
+    sharePreviewFile: null,
+    sharePreviewMeta: null,
     buildExportHTML: () => '<img src="data:image/jpeg;base64,QUJD">',
     currentArticleUrl: 'https://example.com/article',
     exportFileName: () => 'article.html',
@@ -215,4 +217,146 @@ test('once preparation finishes, share synchronously packages the embedded HTML 
   assert.equal(app.sharedFiles.length, 1, 'navigator.share is called before the first await');
   assert.match(await app.sharedFiles[0].text(), /data:image\/jpeg;base64,QUJD/);
   await pending;
+});
+
+
+test('share preview generator uses the first embedded raster image and renders the article title', async () => {
+  const helpers = extractBetween(
+    '        function getSharePreviewDetails(root) {',
+    '        function prepareArticleImagesForSharing(root) {'
+  );
+  const drawnImages = [];
+  const renderedText = [];
+  const canvasContext = {
+    fillRect() {},
+    drawImage(image) { drawnImages.push(image); },
+    measureText(text) { return { width: String(text).length * 20 }; },
+    fillText(text) { renderedText.push(text); },
+  };
+  const canvas = {
+    getContext: () => canvasContext,
+    toBlob(callback, type) { callback(new Blob(['preview-bytes'], { type })); },
+  };
+  const cover = {
+    naturalWidth: 1200,
+    naturalHeight: 800,
+    getAttribute: name => name === 'src' ? 'data:image/jpeg;base64,QUJD' : null,
+  };
+  const root = {
+    querySelector: selector => selector === 'h1' ? { textContent: '示範文章標題' } : null,
+    querySelectorAll: selector => selector === 'img[src]' ? [cover] : [],
+  };
+  const app = vm.createContext({
+    File,
+    Blob,
+    document: { createElement: name => name === 'canvas' ? canvas : null },
+    articleTitle: '另一個標題',
+  });
+  vm.runInContext(`${helpers}\nglobalThis.makePreview = buildSharePreviewFile;`, app);
+
+  const preview = await app.makePreview(root);
+
+  assert.equal(preview.file.type, 'image/jpeg');
+  assert.match(preview.file.name, /\.jpg$/);
+  assert.equal(preview.details.title, '示範文章標題');
+  assert.equal(drawnImages[0], cover);
+  assert.ok(renderedText.some(text => text.includes('示範文章標題')));
+});
+
+function makePreviewShareApp({ canShare = files => files.length <= 2, previewReady = true, previewMatches = true } = {}) {
+  const sharedCalls = [];
+  const toasts = [];
+  const previewFile = new File(['preview'], '示範文章-預覽.jpg', { type: 'image/jpeg' });
+  let preparations = 0;
+  const context = vm.createContext({
+    File,
+    console: { error() {} },
+    document: { getElementById: () => ({ disabled: false, querySelector: () => ({ textContent: '分享檔案' }) }) },
+    contentArea: { querySelectorAll: () => [], querySelector: () => null },
+    navigator: {
+      canShare: ({ files }) => canShare(files),
+      share: payload => { sharedCalls.push(payload); return Promise.resolve(); },
+    },
+    articleImagesPreparing: false,
+    articleTitle: '示範文章',
+    sharePreviewFile: previewReady ? previewFile : null,
+    sharePreviewMeta: previewReady ? { title: '示範文章', imageSrc: '' } : null,
+    isSharePreviewCurrent: () => previewMatches,
+    prepareArticleImagesForSharing: () => { preparations++; },
+    buildExportHTML: () => '<h1>示範文章</h1>',
+    currentArticleUrl: 'https://example.com/article',
+    location: { href: 'https://example.com/article' },
+    exportFileName: () => '示範文章.html',
+    showShareToast: (message, isError) => toasts.push({ message, isError }),
+    downloadHTML: () => Promise.resolve(),
+  });
+  const shareCode = extractBetween(
+    '        async function shareArticle() {',
+    '        // 輕量提示條'
+  );
+  vm.runInContext(`${shareCode}\nglobalThis.runShareArticle = shareArticle;`, context);
+  return { context, sharedCalls, toasts, previewFile, get preparations() { return preparations; } };
+}
+
+test('share sends the HTML and cached preview together when the complete file set is supported', async () => {
+  const app = makePreviewShareApp();
+  const pending = app.context.runShareArticle();
+  assert.equal(app.sharedCalls.length, 1, 'navigator.share is called before the first await');
+  assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章.html', '示範文章-預覽.jpg']);
+  assert.equal(app.sharedCalls[0].files[1].type, 'image/jpeg');
+  await pending;
+});
+
+test('unsupported multi-file sharing safely falls back to sharing the HTML file alone', async () => {
+  const app = makePreviewShareApp({ canShare: files => files.length === 1 });
+  await app.context.runShareArticle();
+  assert.equal(app.sharedCalls.length, 1);
+  assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章.html']);
+  assert.match(app.toasts[0].message, /HTML/);
+});
+
+test('a stale preview is regenerated in the background instead of being shared with changed article content', async () => {
+  const app = makePreviewShareApp({ previewMatches: false });
+  await app.context.runShareArticle();
+  assert.equal(app.sharedCalls.length, 0);
+  assert.equal(app.preparations, 1);
+  assert.match(app.toasts[0].message, /預覽/);
+});
+
+
+test('share button stays disabled until background preview rendering finishes', async () => {
+  const preparation = extractBetween(
+    '        const IMAGE_PROXY_BASE_URL =',
+    '        async function buildExportHTMLWithImages() {'
+  );
+  let finishPreview;
+  const previewPending = new Promise(resolve => { finishPreview = resolve; });
+  const label = { textContent: '分享' };
+  const button = { dataset: {}, disabled: false, querySelector: () => label };
+  const app = vm.createContext({
+    URL,
+    location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/' },
+    document: { getElementById: () => button },
+    console: { error() {} },
+  });
+  vm.runInContext(`${preparation}\nglobalThis.prepare = prepareArticleImagesForSharing;`, app);
+  app.preloadImagesForOffline = async () => {};
+  app.buildSharePreviewFile = () => previewPending;
+
+  const pending = app.prepare({ querySelectorAll: () => [], querySelector: () => null });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(button.disabled, true);
+  assert.match(label.textContent, /準備圖片/);
+  finishPreview({ file: new File(['preview'], '文章-預覽.jpg', { type: 'image/jpeg' }), details: { title: '文章', imageSrc: '' } });
+  await pending;
+  assert.equal(button.disabled, false);
+  assert.equal(label.textContent, '分享');
+});
+
+test('when neither the preview pair nor HTML file is supported, sharing falls back to the source URL', async () => {
+  const app = makePreviewShareApp({ canShare: () => false });
+  await app.context.runShareArticle();
+  assert.equal(app.sharedCalls.length, 1);
+  assert.equal(app.sharedCalls[0].files, undefined);
+  assert.equal(app.sharedCalls[0].url, 'https://example.com/article');
 });
