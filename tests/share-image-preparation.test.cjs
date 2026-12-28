@@ -197,7 +197,7 @@ function makeShareApp(preparing) {
     showShareToast: (message, isError) => toasts.push({ message, isError }),
   });
   const shareCode = extractBetween(
-    '        async function shareArticle() {',
+    "        async function shareArticle(fileKind = 'html') {",
     '        // 輕量提示條'
   );
   vm.runInContext(`${shareCode}\nglobalThis.runShareArticle = shareArticle;`, context);
@@ -266,6 +266,7 @@ test('share preview generator uses the first embedded raster image and renders t
 function makePreviewShareApp({ canShare = files => files.length <= 2, previewReady = true, previewMatches = true } = {}) {
   const sharedCalls = [];
   const toasts = [];
+  let downloadCount = 0;
   const previewFile = new File(['preview'], '示範文章-預覽.jpg', { type: 'image/jpeg' });
   let preparations = 0;
   const context = vm.createContext({
@@ -288,33 +289,42 @@ function makePreviewShareApp({ canShare = files => files.length <= 2, previewRea
     location: { href: 'https://example.com/article' },
     exportFileName: () => '示範文章.html',
     showShareToast: (message, isError) => toasts.push({ message, isError }),
-    downloadHTML: () => Promise.resolve(),
+    downloadShareFile: () => { downloadCount++; },
+    downloadHTML: () => { downloadCount++; return Promise.resolve(); },
   });
   const shareCode = extractBetween(
-    '        async function shareArticle() {',
+    "        async function shareArticle(fileKind = 'html') {",
     '        // 輕量提示條'
   );
   vm.runInContext(`${shareCode}\nglobalThis.runShareArticle = shareArticle;`, context);
-  return { context, sharedCalls, toasts, previewFile, get preparations() { return preparations; } };
+  return { context, sharedCalls, toasts, previewFile, get preparations() { return preparations; }, get downloadCount() { return downloadCount; } };
 }
 
-test('share sends the HTML and cached preview together when the complete file set is supported', async () => {
+test('share sends only the JPEG preview when the user chooses the preview action', async () => {
   const app = makePreviewShareApp();
-  const pending = app.context.runShareArticle();
+  const pending = app.context.runShareArticle('preview');
   assert.equal(app.sharedCalls.length, 1, 'navigator.share is called before the first await');
-  assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章.html', '示範文章-預覽.jpg']);
-  assert.equal(app.sharedCalls[0].files[1].type, 'image/jpeg');
-  assert.equal(app.sharedCalls[0].text, '示範文章', 'message targets need non-empty share text when they ignore file attachments');
+  assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章-預覽.jpg']);
+  assert.equal(app.sharedCalls[0].files[0].type, 'image/jpeg');
+  assert.equal(app.sharedCalls[0].text, '示範文章');
   await pending;
 });
 
-test('unsupported multi-file sharing safely falls back to sharing the HTML file alone', async () => {
-  const app = makePreviewShareApp({ canShare: files => files.length === 1 });
-  await app.context.runShareArticle();
+test('share sends only the HTML file when the user chooses the HTML action', async () => {
+  const app = makePreviewShareApp();
+  const pending = app.context.runShareArticle('html');
   assert.equal(app.sharedCalls.length, 1);
   assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章.html']);
   assert.equal(app.sharedCalls[0].text, '示範文章');
-  assert.match(app.toasts[0].message, /HTML/);
+  await pending;
+});
+
+test('when a file cannot be shared, it is downloaded instead of silently sending text only', async () => {
+  const app = makePreviewShareApp({ canShare: () => false });
+  await app.context.runShareArticle('html');
+  assert.equal(app.sharedCalls.length, 0);
+  assert.equal(app.downloadCount, 1);
+  assert.match(app.toasts[0].message, /儲存|下載/);
 });
 
 test('a stale preview is regenerated in the background instead of being shared with changed article content', async () => {
@@ -333,12 +343,15 @@ test('share button stays disabled until background preview rendering finishes', 
   );
   let finishPreview;
   const previewPending = new Promise(resolve => { finishPreview = resolve; });
-  const label = { textContent: '分享' };
-  const button = { dataset: {}, disabled: false, querySelector: () => label };
+  const previewLabel = { textContent: '分享預覽圖' };
+  const htmlLabel = { textContent: '分享 HTML 檔' };
+  const previewButton = { dataset: {}, disabled: false, querySelector: () => previewLabel };
+  const htmlButton = { dataset: {}, disabled: false, querySelector: () => htmlLabel };
+  const buttons = { shareBtn: previewButton, shareHtmlBtn: htmlButton };
   const app = vm.createContext({
     URL,
     location: { href: 'https://cw91020251212.github.io/Pure-reader-hk/' },
-    document: { getElementById: () => button },
+    document: { getElementById: id => buttons[id] || null },
     console: { error() {} },
   });
   vm.runInContext(`${preparation}\nglobalThis.prepare = prepareArticleImagesForSharing;`, app);
@@ -347,18 +360,29 @@ test('share button stays disabled until background preview rendering finishes', 
 
   const pending = app.prepare({ querySelectorAll: () => [], querySelector: () => null });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(button.disabled, true);
-  assert.match(label.textContent, /準備圖片/);
+  assert.equal(previewButton.disabled, true);
+  assert.equal(htmlButton.disabled, true);
+  assert.match(previewLabel.textContent, /準備圖片/);
+  assert.match(htmlLabel.textContent, /準備圖片/);
   finishPreview({ file: new File(['preview'], '文章-預覽.jpg', { type: 'image/jpeg' }), details: { title: '文章', imageSrc: '' } });
   await pending;
-  assert.equal(button.disabled, false);
-  assert.equal(label.textContent, '分享');
+  assert.equal(previewButton.disabled, false);
+  assert.equal(htmlButton.disabled, false);
+  assert.equal(previewLabel.textContent, '分享預覽圖');
+  assert.equal(htmlLabel.textContent, '分享 HTML 檔');
 });
 
-test('when neither the preview pair nor HTML file is supported, sharing falls back to the source URL', async () => {
+test('when the preview is not ready, the preview action does not send a text-only message', async () => {
+  const app = makePreviewShareApp({ previewReady: false });
+  await app.context.runShareArticle('preview');
+  assert.equal(app.sharedCalls.length, 0);
+  assert.match(app.toasts[0].message, /預覽/);
+});
+
+test('unsupported preview sharing downloads the preview instead of sending the source URL', async () => {
   const app = makePreviewShareApp({ canShare: () => false });
-  await app.context.runShareArticle();
-  assert.equal(app.sharedCalls.length, 1);
-  assert.equal(app.sharedCalls[0].files, undefined);
-  assert.equal(app.sharedCalls[0].url, 'https://example.com/article');
+  await app.context.runShareArticle('preview');
+  assert.equal(app.sharedCalls.length, 0);
+  assert.equal(app.downloadCount, 1);
+  assert.match(app.toasts[0].message, /儲存|下載/);
 });
