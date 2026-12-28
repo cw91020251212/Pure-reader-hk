@@ -306,7 +306,8 @@ test('share sends only the JPEG preview when the user chooses the preview action
   assert.equal(app.sharedCalls.length, 1, 'navigator.share is called before the first await');
   assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章-預覽.jpg']);
   assert.equal(app.sharedCalls[0].files[0].type, 'image/jpeg');
-  assert.equal(app.sharedCalls[0].text, '示範文章');
+  assert.equal(app.sharedCalls[0].text, undefined);
+  assert.equal(app.sharedCalls[0].title, undefined);
   await pending;
 });
 

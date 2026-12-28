@@ -5985,7 +5985,7 @@
                 return;
             }
             try {
-                await navigator.share({ files: [file], title, text: title });
+                await navigator.share(isPreview ? { files: [file] } : { files: [file], title, text: title });
                 showShareToast(`已交出${fileLabel}；請在 WhatsApp 確認附件顯示後再傳送。`);
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
