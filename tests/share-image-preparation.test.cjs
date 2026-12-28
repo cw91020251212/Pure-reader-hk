@@ -304,6 +304,7 @@ test('share sends the HTML and cached preview together when the complete file se
   assert.equal(app.sharedCalls.length, 1, 'navigator.share is called before the first await');
   assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章.html', '示範文章-預覽.jpg']);
   assert.equal(app.sharedCalls[0].files[1].type, 'image/jpeg');
+  assert.equal(app.sharedCalls[0].text, '示範文章', 'message targets need non-empty share text when they ignore file attachments');
   await pending;
 });
 
@@ -312,6 +313,7 @@ test('unsupported multi-file sharing safely falls back to sharing the HTML file 
   await app.context.runShareArticle();
   assert.equal(app.sharedCalls.length, 1);
   assert.deepEqual(Array.from(app.sharedCalls[0].files, file => file.name), ['示範文章.html']);
+  assert.equal(app.sharedCalls[0].text, '示範文章');
   assert.match(app.toasts[0].message, /HTML/);
 });
 

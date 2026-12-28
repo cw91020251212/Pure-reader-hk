@@ -5970,7 +5970,7 @@
             // 情況 A：完整檔案組合可分享時，同一個分享動作附上 HTML 和預覽圖。
             if (canShareFiles(files)) {
                 try {
-                    await navigator.share({ files, title: title });
+                    await navigator.share({ files, title: title, text: title });
                     showShareToast(previewReady ? '已分享 HTML 檔及預覽圖 ✔' : '已分享 ✔');
                 } catch (err) {
                     if (err && err.name === 'AbortError') return;   // 用戶取消，正常
@@ -5983,7 +5983,7 @@
             // 雙檔組合不支援時，仍保留原有 HTML 單檔分享能力。
             if (previewReady && canShareFiles([file])) {
                 try {
-                    await navigator.share({ files: [file], title: title });
+                    await navigator.share({ files: [file], title: title, text: title });
                     showShareToast('已分享 HTML 檔（此瀏覽器不支援同時分享預覽圖）');
                 } catch (err) {
                     if (err && err.name === 'AbortError') return;
